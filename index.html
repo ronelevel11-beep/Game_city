@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="ru">
+
+<head>
+    <meta charset="utf-8">
+    <title>Mini GTA с NPC, домами и деревьями</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+        html,
+        body {
+            margin: 0;
+            height: 100%;
+            overflow: hidden;
+            background: #87ceeb;
+            font-family: Arial
+        }
+
+        #hud {
+            position: absolute;
+            left: 10px;
+            top: 10px;
+            color: #fff;
+            background: rgba(0, 0, 0, .4);
+            padding: 10px;
+            border-radius: 6px
+        }
+
+        #hint {
+            position: absolute;
+            left: 10px;
+            bottom: 10px;
+            color: #fff;
+            background: rgba(0, 0, 0, .35);
+            padding: 8px;
+            border-radius: 6px
+        }
+    </style>
+</head>
+
+<body>
+    <div id="hud">
+        <div id="mode">Mode: <b>On Foot</b></div>
+        <div id="speed">Speed: <b>0</b></div>
+        <div>Dash: <b id="dash">Ready</b></div>
+    </div>
+    <div id="hint">WASD • Mouse • Space • Q Dash • E Car</div>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.153.0/build/three.min.js"></script>
+    <script>
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0xcfeef8, 0.001);
+
+        const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 2000);
+        camera.position.set(0, 6, 12);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(innerWidth, innerHeight);
+        renderer.shadowMap.enabled = true;
+        document.body.appendChild(renderer.domElement);
+
+        /* ===== Light ===== */
+        const sun = new THREE.DirectionalLight(0xffffff, 1);
+        sun.position.set(100, 200, 100);
+        sun.castShadow = true;
+        scene.add(sun);
+        scene.add(new THREE.AmbientLight(0xffffff, .35));
+
+        /* ===== Ground ===== */
+        const ground = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshLambertMaterial({ color: 0x8bcf8b }));
+        ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+        /* ===== Roads ===== */
+        for (let i = -8; i <= 8; i++) {
+            const roadH = new THREE.Mesh(new THREE.PlaneGeometry(2000, 6), new THREE.MeshLambertMaterial({ color: 0x333333, depthWrite: true }));
+            roadH.rotation.x = -Math.PI / 2; roadH.position.set(0, 0.01, i * 15); scene.add(roadH);
+            const roadV = new THREE.Mesh(new THREE.PlaneGeometry(6, 2000), new THREE.MeshLambertMaterial({ color: 0x333333, depthWrite: true }));
+            roadV.rotation.x = -Math.PI / 2; roadV.position.set(i * 15, 0.01, 0); scene.add(roadV);
+        }
+
+        /* ===== Houses ===== */
+        const obstacles = [];
+        function addHouse(x, z, w = 6, h = 6, d = 6) {
+            const colors = [0xFF6347, 0xFFD700, 0x00CED1, 0xFF69B4, 0x8A2BE2, 0x3CB371];
+            const group = new THREE.Group();
+            const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color: colors[Math.floor(Math.random() * colors.length)] }));
+            body.position.y = h / 2; body.castShadow = true; group.add(body);
+
+            // окна
+            const winMat = new THREE.MeshLambertMaterial({ color: 0xaaaaee });
+            const winW = w / 4, winH = h / 4;
+            for (let i = -1; i <= 1; i += 2) {
+                for (let j = -1; j <= 1; j += 2) {
+                    const win = new THREE.Mesh(new THREE.PlaneGeometry(winW, winH), winMat);
+                    win.position.set(i * w / 4, h / 2 - winH, j * d / 2 + 0.01); group.add(win);
+                }
+            }
+
+            group.position.set(x, 0, z); scene.add(group);
+            obstacles.push(new THREE.Box3().setFromObject(group));
+        }
+
+        // создаем больше домов для плотной карты
+        for (let i = 0; i < 80; i++) {
+            addHouse((Math.random() - 0.5) * 120, (Math.random() - 0.5) * 120, 6 + Math.random() * 4, 6 + Math.random() * 4, 6 + Math.random() * 4);
+        }
+
+        /* ===== Trees ===== */
+        function addTree(x, z) {
+            const group = new THREE.Group();
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 2, 8), new THREE.MeshLambertMaterial({ color: 0x8b4513 }));
+            trunk.position.y = 1; group.add(trunk);
+            const leaves = new THREE.Mesh(new THREE.ConeGeometry(1.5, 3, 8), new THREE.MeshLambertMaterial({ color: 0x228b22 }));
+            leaves.position.y = 3.5; group.add(leaves);
+            group.position.set(x, 0, z); scene.add(group);
+            obstacles.push(new THREE.Box3().setFromObject(group));
+        }
+        // добавляем больше деревьев
+        for (let i = 0; i < 40; i++) {
+            addTree((Math.random() - 0.5) * 120, (Math.random() - 0.5) * 120);
+        }
+
+        /* ===== Player ===== */
+        const player = new THREE.Group();
+        const playerBody = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.2, 0.8), new THREE.MeshLambertMaterial({ color: 0x3366ff }));
+        playerBody.position.y = 0.6; playerBody.castShadow = true;
+        const playerHead = new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 16), new THREE.MeshLambertMaterial({ color: 0xffcc99 }));
+        playerHead.position.y = 1.4; playerHead.castShadow = true;
+        player.add(playerBody, playerHead);
+        scene.add(player);
+
+        function findSafeSpawn() {
+            for (let r = 0; r < 200; r++) {
+                const x = (Math.random() - 0.5) * 120; const z = (Math.random() - 0.5) * 120;
+                const pos = new THREE.Vector3(x, 0.6, z);
+                const box = new THREE.Box3(new THREE.Vector3(pos.x - 0.4, pos.y - 0.6, pos.z - 0.4), new THREE.Vector3(pos.x + 0.4, pos.y + 1.4, pos.z + 0.4));
+                const hitObstacle = obstacles.some(o => o.intersectsBox(box));
+                if (!hitObstacle) { player.position.copy(pos); return; }
+            }
+            player.position.set(0, 0.6, 0);
+        }
+        findSafeSpawn();
+
+        const state = { vel: new THREE.Vector3(), vy: 0, yaw: 0, onGround: false };
+
+        /* ===== Cars ===== */
+        function createCar(color, x, z) {
+            const group = new THREE.Group();
+            const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1, 4), new THREE.MeshLambertMaterial({ color }));
+            body.position.y = 0.5; body.castShadow = true; group.add(body);
+            const wheelGeom = new THREE.CylinderGeometry(0.4, 0.4, 0.3, 16);
+            const wheelMat = new THREE.MeshLambertMaterial({ color: 0x222222 });
+            const positions = [[-1, 0.2, -1.5], [1, 0.2, -1.5], [-1, 0.2, 1.5], [1, 0.2, 1.5]];
+            const wheels = [];
+            positions.forEach(p => {
+                const w = new THREE.Mesh(wheelGeom, wheelMat); w.rotation.z = Math.PI / 2; w.position.set(...p); w.castShadow = true;
+                group.add(w); wheels.push(w);
+            });
+            group.position.set(x, 0, z); scene.add(group);
+            return { mesh: group, vel: 0, wheels };
+        }
+        const cars = [createCar(0xff3333, 15, 5), createCar(0x33ff33, -15, -5)];
+        let inCarIndex = null;
+
+        /* ===== NPC ===== */
+        const npcs = [];
+        function createNPC(x, z) {
+            const npc = new THREE.Group();
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1, 0.6), new THREE.MeshLambertMaterial({ color: 0xffaa00 }));
+            body.position.y = 0.5; npc.add(body);
+            npc.position.set(x, 0.5, z); scene.add(npc);
+            npcs.push({ mesh: npc, vel: new THREE.Vector3(), dir: new THREE.Vector3((Math.random() - 0.5), 0, (Math.random() - 0.5)).normalize(), speed: 1 + Math.random() * 2 });
+        }
+        // создаем несколько NPC
+        for (let i = 0; i < 15; i++) {
+            createNPC((Math.random() - 0.5) * 120, (Math.random() - 0.5) * 120);
+        }
+
+        /* ===== Dash ===== */
+        let dashReady = true, dashTime = 0;
+        const dashDur = 0.2, dashCooldown = 1.2;
+        const dashEl = document.getElementById("dash");
+        let dashDir = new THREE.Vector3();
+
+        /* ===== Input ===== */
+        const keys = {};
+        addEventListener("keydown", e => {
+            keys[e.code] = true;
+            if (e.code === "KeyQ" && dashReady && inCarIndex === null) { dashReady = false; dashTime = dashDur; dashDir.set(Math.sin(state.yaw), 0, Math.cos(state.yaw)); dashEl.textContent = "Active"; }
+            if (e.code === "KeyE" && !e.repeat) toggleCar();
+        });
+        addEventListener("keyup", e => keys[e.code] = false);
+        renderer.domElement.onclick = () => renderer.domElement.requestPointerLock();
+        addEventListener("mousemove", e => { if (document.pointerLockElement !== renderer.domElement) return; state.yaw -= e.movementX * 0.002; });
+
+        /* ===== Collisions ===== */
+        function collideBox(box) { return obstacles.some(o => box.intersectsBox(o)); }
+        function collideCar(box, ignoreCarIndex = null) { return cars.some((c, i) => i !== ignoreCarIndex && box.intersectsBox(new THREE.Box3().setFromObject(c.mesh))); }
+        function collidePlayer(pos) { const box = new THREE.Box3(new THREE.Vector3(pos.x - 0.4, pos.y - 0.6, pos.z - 0.4), new THREE.Vector3(pos.x + 0.4, pos.y + 1.4, pos.z + 0.4)); return collideBox(box) || collideCar(box); }
+        function collideCarMove(car, pos, index) { const box = new THREE.Box3(new THREE.Vector3(pos.x - 1.3, pos.y - 0.5, pos.z - 2), new THREE.Vector3(pos.x + 1.3, pos.y - 0.5 + 1, pos.z + 2)); return collideBox(box) || collideCar(box, index); }
+
+        /* ===== Car toggle ===== */
+        function toggleCar() {
+            if (inCarIndex === null) {
+                let closest = null, dmin = 3;
+                cars.forEach((c, i) => { if (player.position.distanceTo(c.mesh.position) < dmin) { closest = i; dmin = player.position.distanceTo(c.mesh.position); } });
+                if (closest !== null) { inCarIndex = closest; player.visible = false; }
+            } else {
+                const car = cars[inCarIndex].mesh;
+                player.visible = true;
+                const offsets = [new THREE.Vector3(3, 0, 0), new THREE.Vector3(-3, 0, 0), new THREE.Vector3(0, 0, 3), new THREE.Vector3(0, 0, -3)];
+                let safePos = null;
+                for (const off of offsets) {
+                    const pos = car.position.clone().add(off);
+                    const box = new THREE.Box3(new THREE.Vector3(pos.x - 0.4, pos.y - 0.6, pos.z - 0.4), new THREE.Vector3(pos.x + 0.4, pos.y + 1.4, pos.z + 0.4));
+                    if (!collideBox(box) && !collideCar(box, inCarIndex)) { safePos = pos; break; }
+                }
+                if (!safePos) safePos = car.position.clone().add(new THREE.Vector3(3, 0, 0));
+                player.position.copy(safePos); inCarIndex = null;
+            }
+        }
+
+        /* ===== Camera ===== */
+        function updateCamera() {
+            const target = inCarIndex !== null ? cars[inCarIndex].mesh.position : player.position;
+            const offset = new THREE.Vector3(0, 5, -10).applyAxisAngle(new THREE.Vector3(0, 1, 0), state.yaw);
+            camera.position.lerp(target.clone().add(offset), 0.12);
+            camera.lookAt(target);
+        }
+
+        /* ===== Animate ===== */
+        const clock = new THREE.Clock();
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(.05, clock.getDelta());
+
+            // NPC движение
+            npcs.forEach(npc => {
+                const nextPos = npc.mesh.position.clone().add(npc.dir.clone().multiplyScalar(npc.speed * dt));
+                const box = new THREE.Box3().setFromCenterAndSize(nextPos, new THREE.Vector3(0.6, 1, 0.6));
+                if (!collideBox(box) && !collideCar(box) && !box.intersectsBox(new THREE.Box3().setFromObject(player))) {
+                    npc.mesh.position.copy(nextPos);
+                } else { npc.dir.set((Math.random() - 0.5), 0, (Math.random() - 0.5)).normalize(); }
+            });
+
+            if (inCarIndex !== null) {
+                const carObj = cars[inCarIndex];
+                const car = carObj.mesh;
+                if (keys.KeyW) carObj.vel += 30 * dt;
+                if (keys.KeyS) carObj.vel -= 30 * dt;
+                carObj.vel *= 0.98;
+                if (keys.KeyA) car.rotation.y += 1.8 * dt;
+                if (keys.KeyD) car.rotation.y -= 1.8 * dt;
+                const f = new THREE.Vector3(Math.sin(car.rotation.y), 0, Math.cos(car.rotation.y));
+                const next = car.position.clone().add(f.multiplyScalar(carObj.vel * dt));
+                if (!collideCarMove(car, next, inCarIndex)) car.position.copy(next);
+                carObj.wheels.forEach(w => w.rotation.x += carObj.vel * dt / 0.4);
+
+                document.getElementById("mode").innerHTML = "Mode: <b>In Car</b>";
+                document.getElementById("speed").innerHTML = "Speed: <b>" + Math.abs(carObj.vel).toFixed(0) + "</b>";
+            } else {
+                if (dashTime > 0) {
+                    dashTime -= dt; state.vel.copy(dashDir).multiplyScalar(28);
+                    if (dashTime <= 0) { dashEl.textContent = "Cooldown"; setTimeout(() => { dashReady = true; dashEl.textContent = "Ready" }, dashCooldown * 1000); }
+                }
+                const move = new THREE.Vector3((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0), 0, (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0));
+                if (move.length() > 0) { move.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), state.yaw); state.vel.lerp(move.multiplyScalar(6), 0.15); }
+                else state.vel.lerp(new THREE.Vector3(0, 0, 0), 0.15);
+
+                state.vy -= 30 * dt;
+                if (state.onGround && keys.Space) { state.vy = 9; state.onGround = false; }
+                const attempted = player.position.clone().add(new THREE.Vector3(state.vel.x * dt, state.vy * dt, state.vel.z * dt));
+                if (!collidePlayer(attempted)) player.position.copy(attempted);
+                if (player.position.y <= 0.6) { player.position.y = 0.6; state.vy = 0; state.onGround = true; }
+
+                document.getElementById("mode").innerHTML = "Mode: <b>On Foot</b>";
+                document.getElementById("speed").innerHTML = "Speed: <b>" + state.vel.length().toFixed(0) + "</b>";
+            }
+
+            updateCamera();
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+    </script>
+</body>
+
+</html>
